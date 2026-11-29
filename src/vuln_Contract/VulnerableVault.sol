@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.24;
 
-
 contract VulnerableVault {
     
     mapping(address => uint256) public balances;
@@ -16,11 +15,9 @@ contract VulnerableVault {
         
         uint256 amount = balances[msg.sender];
         require(amount > 0, "nothing to withdraw");
-        
-        
+          
         (bool ok, ) = msg.sender.call{value: amount}("");
         require(ok, "send failed");
-        balances[msg.sender] = 0;
-        
+        balances[msg.sender] = 0;        
     }
 }
