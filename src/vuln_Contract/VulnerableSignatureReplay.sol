@@ -1,4 +1,11 @@
 pragma solidity ^0.8.20;
+//-------------------------------------------------------------------------------------------------------
+/// @title VulnerableSignatureReplay
+/// @notice Intentionally vulnerable: a signed approval can be used more than once.
+/// @dev The signed message contains only the user's address and the amount. It has no nonce,
+///      no expiry, and no contract address, so the same signature works again and again,
+///      and on any other contract that uses the same signer.
+//------------------------------------------------------------------------------------------------------
 
 contract VulnerableSignatureReplay {
     address public signer; //@ de signataire autorise
@@ -16,9 +23,11 @@ contract VulnerableSignatureReplay {
             abi.encodePacked("\x19Ethereum Signed Message:\n32", messageHash) //hash eli bech ykoun mte3 el message eli bech ykoun signe
         );
 
+        //verify the signer 
         address recovered = recoverSigner(ethSignedHash, signature); //on va appele la fct interne eli bech va extraire el @ mte3 signature
         require(recovered == signer, "Invalid signature"); //bech ta3mel compare entre el @ mte3 signature eli bech ykoun mte3 el user et el @ mte3 signataire autorise
 
+        //sned the reward to the user if the signature is valid and signer is correct
         rewards[msg.sender] += amount; //on va ajouter el montant mte3 el user eli bech ykoun autorise
         totalClaimed += amount;
     }
