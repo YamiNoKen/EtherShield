@@ -87,12 +87,10 @@ def audit(path):
         if finding not in findings:
             findings.append(finding)
 
-    # Un scan en echec ne doit jamais passer pour un contrat sans faille
-    incomplete = not scanned or getattr(scanner, "last_error", None) is not None
-    # checks.py present mais inutilisable : le signaler aussi
-    if not checked and os.path.isfile(os.path.join(TOOLS_DIR, "checks.py")):
-        incomplete = True
-    if incomplete and not checked and not findings:
+    # Un echec ne doit jamais passer pour un contrat sans faille
+    scan_failed = not scanned or getattr(scanner, "last_error", None) is not None
+    checks_failed = not checked and os.path.isfile(os.path.join(TOOLS_DIR, "checks.py"))
+    if scan_failed and not checked and not findings:
         _warn("AUDIT FAILED: no analysis could run. This is NOT a clean result.")
         return 1
 
@@ -101,10 +99,11 @@ def audit(path):
     reported, _ = _call(report, "generate_report", path, findings)
     if not reported:
         _print_findings(path, findings)
-    if incomplete:
-        _warn("AUDIT INCOMPLETE: an analysis step did not run.")
-        return 1
-    return 0
+    if scan_failed:
+        _warn("AUDIT INCOMPLETE: the Slither scan failed.")
+    if checks_failed:
+        _warn("MANUAL CHECKS FAILED: checks.py could not run.")
+    return 1 if scan_failed or checks_failed else 0
 
 
 def main():

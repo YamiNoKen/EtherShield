@@ -23,6 +23,7 @@ Usage : python tools/scanner.py <contrat.sol>
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -111,11 +112,80 @@ def _extract_lines(result):
     return _format_lines(numbers)
 
 
+def _read_source(path):
+    """Code du contrat sans les commentaires ("" si illisible, ex: dossier)."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            source = handle.read()
+    except OSError:
+        return ""
+    return re.sub(r"//[^\n]*|/\*.*?\*/", "", source, flags=re.DOTALL)
+
+
+def _pinned_version(source):
+    """"0.8.24" pour un pragma exact, None pour ^, >= ou une plage."""
+    match = re.search(r"pragma\s+solidity\s+=?\s*(\d+\.\d+\.\d+)\s*;", source)
+    return match.group(1) if match else None
+
+
+def _openzeppelin_root(path):
+    """Remonte depuis le contrat jusqu'au dossier qui contient OpenZeppelin."""
+    folder = os.path.dirname(os.path.abspath(path))
+    while True:
+        if os.path.isdir(os.path.join(folder, "lib", "openzeppelin-contracts", "contracts")):
+            return folder
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            return None
+        folder = parent
+
+
+def _parse_json(text):
+    """Trouve le JSON de Slither, meme entoure de warnings. None si absent."""
+    decoder = json.JSONDecoder()
+    start = text.find("{")
+    while start != -1:
+        try:
+            value, _ = decoder.raw_decode(text, start)
+        except json.JSONDecodeError:
+            pass
+        else:
+            if isinstance(value, dict) and "success" in value:
+                return value
+        start = text.find("{", start + 1)
+    return None
+
+
+def _execute(command, cwd, env):
+    return subprocess.run(
+        command, cwd=cwd, env=env, capture_output=True,
+        encoding="utf-8", errors="replace", timeout=TIMEOUT_SECONDS,
+    )
+
+
+def _diagnose(process, command, cwd, env, version):
+    """Construit un message d'erreur lisible apres un echec de Slither."""
+    output = (process.stderr.strip() or process.stdout.strip())
+    if not output:
+        # Avec --json -, Slither peut echouer sans rien ecrire : on relance sans.
+        try:
+            retry = _execute(command[:2] + command[4:], cwd, env)
+            output = (retry.stderr.strip() or retry.stdout.strip())
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            output = str(exc)
+    message = f"Slither failed (exit code {process.returncode}).\n{output[-1500:]}"
+    if version:
+        message += (f"\nHint: this contract needs solc {version}. "
+                    f"Run: solc-select install {version}")
+    return message
+
+
 def run_slither(path, impacts=None):
     """Execute `slither <path> --json -` et retourne [(detector, lines), ...].
 
     Retourne [] avec un warning si Slither est absent ou echoue.
     Si un dict `impacts` est fourni, il recoit {detector: impact Slither}.
+    La version exacte du pragma est transmise a solc-select via SOLC_VERSION.
     """
     global last_error
     last_error = None
@@ -127,24 +197,32 @@ def run_slither(path, impacts=None):
     if executable is None:
         return _fail("Slither is not installed or not in PATH (pip install slither-analyzer).")
 
+    source = _read_source(path)
+    env = dict(os.environ, PYTHONUTF8="1")  # evite les erreurs d'encodage sous Windows
+    version = _pinned_version(source)
+    if version:
+        env.setdefault("SOLC_VERSION", version)  # un choix manuel reste prioritaire
+
+    command = [executable, path, "--json", "-"]
+    cwd = None
+    root = _openzeppelin_root(path) if "@openzeppelin/" in source else None
+    if root:
+        cwd = root
+        command[1] = os.path.relpath(path, root)
+        command += ["--solc-remaps",
+                    "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"]
+
     try:
-        process = subprocess.run(
-            [executable, path, "--json", "-"],
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=TIMEOUT_SECONDS,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+        process = _execute(command, cwd, env)
+    except subprocess.TimeoutExpired:
+        return _fail(f"Slither timed out after {TIMEOUT_SECONDS} seconds.")
+    except OSError as exc:
         return _fail(f"could not run Slither: {exc}")
 
-    # Le code de retour est non nul des qu'il y a des findings : on lit le JSON.
-    try:
-        data = json.loads(process.stdout)
-    except json.JSONDecodeError:
-        details = process.stderr.strip()[-1500:]
-        return _fail(f"Slither returned no valid JSON.\n{details}")
-
+    # Code de retour non nul = normal quand il y a des findings : le JSON decide.
+    data = _parse_json(process.stdout)
+    if data is None:
+        return _fail(_diagnose(process, command, cwd, env, version))
     if not data.get("success"):
         return _fail(f"Slither failed: {data.get('error')}")
 
