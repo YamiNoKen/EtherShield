@@ -3,9 +3,12 @@
 Pipeline : scanner -> checks -> fixer -> report.
 Les modules absents sont ignores avec un warning.
 
-Interfaces supposees (a confirmer avec Person 2 et Person 3) :
+Interface de checks.py (Person 2) :
 
-    checks.run_checks(path)               -> liste de findings
+    checks.manual_checks(source)          -> liste de findings
+
+Interfaces supposees (a confirmer avec Person 3) :
+
     fixer.apply_fixes(path, findings)     -> resultat libre
     report.generate_report(path, findings)
 
@@ -76,13 +79,19 @@ def audit(path):
     scanned, findings = _call(scanner, "to_findings", path)
     findings = list(findings or [])
 
-    checked, extra = _call(checks, "run_checks", path)
+    # manual_checks attend le code source, pas le chemin
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        source = handle.read()
+    checked, extra = _call(checks, "manual_checks", source)
     for finding in extra or []:
         if finding not in findings:
             findings.append(finding)
 
     # Un scan en echec ne doit jamais passer pour un contrat sans faille
     incomplete = not scanned or getattr(scanner, "last_error", None) is not None
+    # checks.py present mais inutilisable : le signaler aussi
+    if not checked and os.path.isfile(os.path.join(TOOLS_DIR, "checks.py")):
+        incomplete = True
     if incomplete and not checked and not findings:
         _warn("AUDIT FAILED: no analysis could run. This is NOT a clean result.")
         return 1
@@ -93,7 +102,7 @@ def audit(path):
     if not reported:
         _print_findings(path, findings)
     if incomplete:
-        _warn("AUDIT INCOMPLETE: the Slither scan did not run.")
+        _warn("AUDIT INCOMPLETE: an analysis step did not run.")
         return 1
     return 0
 

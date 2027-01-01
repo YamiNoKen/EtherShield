@@ -159,10 +159,19 @@ def run_slither(path, impacts=None):
 
 
 def _load_check_definitions():
+    """Retourne checks.DETECTORS si disponible, sinon {}."""
     try:
-        from tools import checks
-    except ImportError:
-        import checks
+        try:
+            from tools import checks  # import en tant que package
+        except ImportError:
+            import checks  # lancement direct du script
+    except ModuleNotFoundError as exc:
+        if exc.name != "checks":
+            _warn(f"checks.py could not be imported: {exc}")
+        return {}
+    except Exception as exc:  # un bug dans checks.py ne doit pas bloquer le scan
+        _warn(f"checks.py could not be imported: {exc}")
+        return {}
     definitions = getattr(checks, "DETECTORS", {})
     return definitions if isinstance(definitions, dict) else {}
 
